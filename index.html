@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Content Pipeline Assurance — Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0e1117;
+    --panel: #161b26;
+    --panel-2: #1c2333;
+    --border: #2a3347;
+    --text: #e6e9f0;
+    --muted: #8b94a7;
+    --green: #34d399;
+    --red: #f87171;
+    --amber: #fbbf24;
+    --blue: #60a5fa;
+    --accent: #818cf8;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 32px;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px; margin-bottom: 28px; }
+  h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .load-zone {
+    border: 1.5px dashed var(--border);
+    border-radius: 10px;
+    padding: 10px 18px;
+    font-size: 13px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all .15s;
+    text-align: center;
+  }
+  .load-zone:hover, .load-zone.drag { border-color: var(--accent); color: var(--text); }
+  .load-zone input { display: none; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .kpi .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }
+  .kpi .value { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+  .kpi .delta { font-size: 12px; margin-top: 6px; }
+  .up { color: var(--green); } .down { color: var(--red); } .flat { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 3fr 2fr; gap: 14px; margin-bottom: 24px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .panel h2 { font-size: 14px; font-weight: 600; margin-bottom: 14px; color: var(--text); }
+  .chart-wrap { position: relative; height: 240px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+  .badge.critical { background: rgba(248,113,113,.15); color: var(--red); }
+  .badge.high { background: rgba(251,191,36,.15); color: var(--amber); }
+  .badge.medium { background: rgba(96,165,250,.15); color: var(--blue); }
+  .badge.silent { background: rgba(129,140,248,.18); color: var(--accent); }
+  .note { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 8px; }
+  .source-tag { font-size: 11px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; margin-left: 8px; vertical-align: middle; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Content Pipeline <span>Assurance</span></h1>
+    <div class="subtitle">Automated QA over AI content workflows — tests, evals, silent-failure detection <span class="source-tag" id="sourceTag">sample data</span></div>
+  </div>
+  <label class="load-zone" id="loadZone">
+    Drop a Playwright JSON report here<br>or click to load (<code>npx playwright test --reporter=json</code>)
+    <input type="file" id="fileInput" accept=".json,application/json">
+  </label>
+</header>
+
+<div class="kpis">
+  <div class="kpi"><div class="label">Pass rate (latest run)</div><div class="value" id="kpiPass">–</div><div class="delta" id="kpiPassDelta"></div></div>
+  <div class="kpi"><div class="label">Checks executed</div><div class="value" id="kpiTests">–</div><div class="delta flat" id="kpiTestsSub"></div></div>
+  <div class="kpi"><div class="label">Silent failures caught</div><div class="value" id="kpiSilent">–</div><div class="delta flat">would have shipped unnoticed</div></div>
+  <div class="kpi"><div class="label">Avg check latency</div><div class="value" id="kpiLatency">–</div><div class="delta" id="kpiLatencyDelta"></div></div>
+  <div class="kpi"><div class="label">Cost per run</div><div class="value" id="kpiCost">–</div><div class="delta flat">LLM eval spend</div></div>
+</div>
+
+<div class="grid">
+  <div class="panel">
+    <h2>Pass rate trend — last 14 runs</h2>
+    <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+  </div>
+  <div class="panel">
+    <h2>Failures by category</h2>
+    <div class="chart-wrap"><canvas id="categoryChart"></canvas></div>
+  </div>
+</div>
+
+<div class="panel" style="margin-bottom:24px;">
+  <h2>Recent failures — latest run</h2>
+  <table>
+    <thead><tr><th style="width:34%">Check</th><th style="width:18%">Category</th><th style="width:12%">Severity</th><th>What happened</th></tr></thead>
+    <tbody id="failureRows"></tbody>
+  </table>
+</div>
+
+<footer>Content Pipeline Assurance · built by bleepbloop-beep · AI Automation Engineering for content operations</footer>
+
+<script>
+/* ---------------------------------------------------------------
+   Sample data: 14 runs of an AI content pipeline's assurance suite
+   (metadata extraction, tagging, scheduling, publishing checks)
+---------------------------------------------------------------- */
+const SAMPLE_RUNS = [
+  { date: 'Jul 01', total: 42, passed: 40, silent: 1, latencyMs: 640, cost: 0.38 },
+  { date: 'Jul 02', total: 42, passed: 41, silent: 0, latencyMs: 610, cost: 0.37 },
+  { date: 'Jul 03', total: 44, passed: 42, silent: 1, latencyMs: 655, cost: 0.41 },
+  { date: 'Jul 04', total: 44, passed: 44, silent: 0, latencyMs: 590, cost: 0.40 },
+  { date: 'Jul 05', total: 44, passed: 43, silent: 0, latencyMs: 615, cost: 0.40 },
+  { date: 'Jul 06', total: 46, passed: 41, silent: 2, latencyMs: 720, cost: 0.44 },
+  { date: 'Jul 07', total: 46, passed: 44, silent: 1, latencyMs: 700, cost: 0.43 },
+  { date: 'Jul 08', total: 46, passed: 45, silent: 0, latencyMs: 660, cost: 0.42 },
+  { date: 'Jul 09', total: 48, passed: 46, silent: 1, latencyMs: 645, cost: 0.45 },
+  { date: 'Jul 10', total: 48, passed: 47, silent: 0, latencyMs: 630, cost: 0.44 },
+  { date: 'Jul 11', total: 48, passed: 44, silent: 2, latencyMs: 810, cost: 0.51 },
+  { date: 'Jul 12', total: 48, passed: 46, silent: 1, latencyMs: 750, cost: 0.48 },
+  { date: 'Jul 13', total: 50, passed: 48, silent: 1, latencyMs: 685, cost: 0.47 },
+  { date: 'Jul 14', total: 50, passed: 47, silent: 1, latencyMs: 670, cost: 0.46 },
+];
+
+const SAMPLE_FAILURES = [
+  { check: 'Metadata extraction › performer names match source doc', category: 'LLM extraction', severity: 'critical', silent: true,
+    note: 'Model returned a plausible but wrong performer name — human review would likely have missed it. Caught by golden-dataset diff.' },
+  { check: 'Tagging › category taxonomy compliance', category: 'LLM tagging', severity: 'high', silent: true,
+    note: 'Two tags outside the allowed taxonomy ("cinematic", "moody") — drift from a prompt change on Jul 11.' },
+  { check: 'Scheduling › due date maps to correct publish slot', category: 'Workflow logic', severity: 'medium', silent: false,
+    note: 'Off-by-one on timezone boundary (23:30 EDT task landed in next day\'s slot).' },
+];
+
+const SAMPLE_CATEGORIES = {
+  'LLM extraction': 9, 'LLM tagging': 7, 'Workflow logic': 4, 'API contract': 3, 'UI regression': 2,
+};
+
+/* ---------------------------------------------------------------
+   Playwright JSON report parser (pure function — unit-testable)
+---------------------------------------------------------------- */
+function parsePlaywrightReport(report) {
+  const specs = [];
+  function walk(suite, trail) {
+    const path = trail ? trail + ' › ' + suite.title : suite.title;
+    (suite.specs || []).forEach(spec => {
+      const results = (spec.tests || []).flatMap(t => t.results || []);
+      const last = results[results.length - 1] || {};
+      specs.push({
+        title: (path ? path + ' › ' : '') + spec.title,
+        ok: !!spec.ok,
+        status: last.status || 'unknown',
+        durationMs: results.reduce((s, r) => s + (r.duration || 0), 0),
+        file: suite.file || '',
+      });
+    });
+    (suite.suites || []).forEach(s => walk(s, path));
+  }
+  (report.suites || []).forEach(s => walk(s, ''));
+  const passed = specs.filter(s => s.ok).length;
+  const avgLatency = specs.length ? Math.round(specs.reduce((s, x) => s + x.durationMs, 0) / specs.length) : 0;
+  return {
+    total: specs.length,
+    passed,
+    failed: specs.length - passed,
+    avgLatencyMs: avgLatency,
+    failures: specs.filter(s => !s.ok),
+    startTime: report.stats && report.stats.startTime,
+  };
+}
+
+/* ---------------------------------------------------------------
+   Rendering
+---------------------------------------------------------------- */
+const $ = id => document.getElementById(id);
+let trendChart, categoryChart;
+const chartDefaults = { color: '#8b94a7', borderColor: '#2a3347' };
+Chart.defaults.color = chartDefaults.color;
+Chart.defaults.borderColor = chartDefaults.borderColor;
+Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+
+function pct(passed, total) { return total ? (100 * passed / total) : 0; }
+
+function renderKpis(runs) {
+  const latest = runs[runs.length - 1];
+  const prev = runs[runs.length - 2] || latest;
+  const rate = pct(latest.passed, latest.total);
+  const prevRate = pct(prev.passed, prev.total);
+  $('kpiPass').textContent = rate.toFixed(1) + '%';
+  const d = rate - prevRate;
+  $('kpiPassDelta').textContent = (d >= 0 ? '▲ +' : '▼ ') + d.toFixed(1) + ' pts vs prev run';
+  $('kpiPassDelta').className = 'delta ' + (d > 0 ? 'up' : d < 0 ? 'down' : 'flat');
+  $('kpiTests').textContent = latest.total;
+  $('kpiTestsSub').textContent = 'across UI, API & LLM eval checks';
+  $('kpiSilent').textContent = runs.reduce((s, r) => s + (r.silent || 0), 0);
+  $('kpiLatency').textContent = latest.latencyMs + 'ms';
+  const ld = latest.latencyMs - prev.latencyMs;
+  $('kpiLatencyDelta').textContent = (ld <= 0 ? '▼ ' : '▲ +') + ld + 'ms vs prev run';
+  $('kpiLatencyDelta').className = 'delta ' + (ld < 0 ? 'up' : ld > 0 ? 'down' : 'flat');
+  $('kpiCost').textContent = latest.cost != null ? '$' + latest.cost.toFixed(2) : 'n/a';
+}
+
+function renderTrend(runs) {
+  if (trendChart) trendChart.destroy();
+  trendChart = new Chart($('trendChart'), {
+    type: 'line',
+    data: {
+      labels: runs.map(r => r.date),
+      datasets: [{
+        label: 'Pass rate %',
+        data: runs.map(r => pct(r.passed, r.total).toFixed(1)),
+        borderColor: '#818cf8',
+        backgroundColor: 'rgba(129,140,248,.12)',
+        fill: true, tension: .35, pointRadius: 3,
+      }],
+    },
+    options: {
+      maintainAspectRatio: false,
+      scales: { y: { min: 80, max: 100, ticks: { callback: v => v + '%' } } },
+      plugins: { legend: { display: false } },
+    },
+  });
+}
+
+function renderCategories(categories) {
+  if (categoryChart) categoryChart.destroy();
+  categoryChart = new Chart($('categoryChart'), {
+    type: 'bar',
+    data: {
+      labels: Object.keys(categories),
+      datasets: [{
+        data: Object.values(categories),
+        backgroundColor: ['#f87171', '#fbbf24', '#60a5fa', '#34d399', '#818cf8'],
+        borderRadius: 6,
+      }],
+    },
+    options: {
+      indexAxis: 'y',
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { x: { ticks: { precision: 0 } } },
+    },
+  });
+}
+
+function renderFailures(failures) {
+  $('failureRows').innerHTML = failures.length
+    ? failures.map(f => `
+      <tr>
+        <td>${f.check}${f.silent ? ' <span class="badge silent">silent</span>' : ''}</td>
+        <td>${f.category}</td>
+        <td><span class="badge ${f.severity}">${f.severity}</span></td>
+        <td>${f.note}<div class="note"></div></td>
+      </tr>`).join('')
+    : '<tr><td colspan="4" style="color:var(--muted)">No failures in the latest run 🎉</td></tr>';
+}
+
+function renderSample() {
+  $('sourceTag').textContent = 'sample data';
+  renderKpis(SAMPLE_RUNS);
+  renderTrend(SAMPLE_RUNS);
+  renderCategories(SAMPLE_CATEGORIES);
+  renderFailures(SAMPLE_FAILURES);
+}
+
+function renderFromPlaywright(report, filename) {
+  const run = parsePlaywrightReport(report);
+  if (!run.total) { alert('No test specs found — is this a Playwright JSON report? (npx playwright test --reporter=json)'); return; }
+  $('sourceTag').textContent = filename;
+  const runs = SAMPLE_RUNS.slice(0, -1).concat([{
+    date: 'This run', total: run.total, passed: run.passed, silent: 0,
+    latencyMs: run.avgLatencyMs, cost: null,
+  }]);
+  renderKpis(runs);
+  renderTrend(runs);
+  const cats = {};
+  run.failures.forEach(f => {
+    const cat = f.title.toLowerCase().includes('api') || (f.file || '').includes('api') ? 'API contract' : 'UI regression';
+    cats[cat] = (cats[cat] || 0) + 1;
+  });
+  renderCategories(Object.keys(cats).length ? cats : { 'None 🎉': 0 });
+  renderFailures(run.failures.map(f => ({
+    check: f.title, category: (f.file || '').includes('api') ? 'API contract' : 'UI regression',
+    severity: 'high', silent: false, note: 'Status: ' + f.status + ' · ' + f.durationMs + 'ms',
+  })));
+}
+
+/* File loading */
+const zone = $('loadZone'), input = $('fileInput');
+zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
+zone.addEventListener('drop', e => {
+  e.preventDefault(); zone.classList.remove('drag');
+  const f = e.dataTransfer.files[0];
+  if (f) readFile(f);
+});
+input.addEventListener('change', () => input.files[0] && readFile(input.files[0]));
+function readFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try { renderFromPlaywright(JSON.parse(reader.result), file.name); }
+    catch (e) { alert('Could not parse JSON: ' + e.message); }
+  };
+  reader.readAsText(file);
+}
+
+renderSample();
+
+/* Expose parser for testing */
+if (typeof module !== 'undefined') module.exports = { parsePlaywrightReport };
+</script>
+</body>
+</html>
